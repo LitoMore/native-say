@@ -22,12 +22,11 @@ let runningPowerShellPid: number | undefined;
 
 const isNonEmptyString = (value: string | undefined): value is string => typeof value === 'string' && value !== '';
 
-const escapePowerShellString = (value: string) => `'${value.replaceAll('\'', '\'\'')}'`;
-
 export const runPowerShell = async (
 	command: string,
 	options: {
 		track?: boolean;
+		input?: string;
 	} = {},
 ) => {
 	const subprocess = execa(powershellCommand, [...powershellArguments, options.track ? `# ${winSayMarker}\n${command}` : command], {
@@ -35,6 +34,7 @@ export const runPowerShell = async (
 			...process.env,
 			...(options.track && {[winSayMarker]: '1'}),
 		},
+		input: options.input,
 		reject: false,
 	});
 
@@ -77,20 +77,45 @@ ${script}
 `;
 
 export async function say(text: string, options: SayOptions = {}) {
+	const {voice, rate, volume, outputFile} = options;
+	if (rate !== undefined && (!Number.isSafeInteger(rate) || rate < -10 || rate > 10)) {
+		throw new RangeError('rate must be an integer between -10 and 10');
+	}
+
+	if (volume !== undefined && (!Number.isSafeInteger(volume) || volume < 0 || volume > 100)) {
+		throw new RangeError('volume must be an integer between 0 and 100');
+	}
+
 	if (!options.skipRunningCheck) {
 		await killRunningSay();
 	}
 
-	const {voice, rate, volume, outputFile} = options;
-	const script = createSpeechSynthesizerScript(`
-	${isNonEmptyString(voice) ? `$synthesizer.SelectVoice(${escapePowerShellString(voice)})` : ''}
-	${rate === undefined ? '' : `$synthesizer.Rate = ${rate}`}
-	${volume === undefined ? '' : `$synthesizer.Volume = ${volume}`}
-	${isNonEmptyString(outputFile) ? `$synthesizer.SetOutputToWaveFile(${escapePowerShellString(resolve(outputFile))})` : '$synthesizer.SetOutputToDefaultAudioDevice()'}
-	$synthesizer.Speak(${escapePowerShellString(text)})
-`);
+	const script = `
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+$speech = [Console]::In.ReadToEnd() | ConvertFrom-Json
+${createSpeechSynthesizerScript(`
+	if ($null -ne $speech.voice) { $synthesizer.SelectVoice($speech.voice) }
+	if ($null -ne $speech.rate) { $synthesizer.Rate = $speech.rate }
+	if ($null -ne $speech.volume) { $synthesizer.Volume = $speech.volume }
+	if ($null -ne $speech.outputFile) {
+		$synthesizer.SetOutputToWaveFile($speech.outputFile)
+	} else {
+		$synthesizer.SetOutputToDefaultAudioDevice()
+	}
+	$synthesizer.Speak($speech.text)
+`)}`;
 
-	await runPowerShell(script, {track: true});
+	await runPowerShell(script, {
+		track: true,
+		input: JSON.stringify({
+			text,
+			voice: isNonEmptyString(voice) ? voice : undefined,
+			rate,
+			volume,
+			outputFile: isNonEmptyString(outputFile) ? resolve(outputFile) : undefined,
+		}),
+	});
 }
 
 export const getVoices = async () => {

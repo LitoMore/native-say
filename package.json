@@ -30,7 +30,7 @@
 		"prepublishOnly": "node --run build",
 		"build": "del-cli distribution && tsc",
 		"dev": "del-cli distribution && tsc --watch",
-		"test": "xo"
+		"test": "xo && npm run build && node --experimental-test-module-mocks --test"
 	},
 	"files": [
 		"distribution/source"
